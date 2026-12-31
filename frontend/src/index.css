@@ -1,0 +1,73 @@
+
+/* =====================================
+   NAMMACIVIC - GLOBAL STYLES
+===================================== */
+
+:root {
+  font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+  color: #263b59;
+  background: #ffffff;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --primary: #1769db;
+  --primary-dark: #1055b5;
+  --secondary: #a3d957;
+  --text-dark: #193252;
+  --text-muted: #748096;
+  --background: #ffffff;
+  --light-background: #f5f8fc;
+  --border: #e5edf7;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 85px;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--background);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #a3d957;
+  outline-offset: 3px;
+}
+
+#root {
+  width: 100%;
+  min-height: 100vh;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+img {
+  max-width: 100%;
+}
