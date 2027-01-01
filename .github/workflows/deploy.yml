@@ -1,3 +1,4 @@
+
 name: Deploy NammaCivic Frontend to GitHub Pages
 
 on:
@@ -36,6 +37,8 @@ jobs:
 
       - name: Build frontend
         working-directory: frontend
+        env:
+          VITE_API_URL: https://nammacivic-backend.onrender.com/api
         run: npm run build
 
       - name: Upload build
@@ -55,4 +58,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-        
