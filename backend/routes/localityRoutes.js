@@ -10,11 +10,18 @@ const {
     authorizeRoles
 } = require("../middleware/authMiddleware");
 
-// All locality routes require Admin or Super Admin access
-router.use(
-    verifyToken,
-    authorizeRoles("admin", "super_admin")
-);
+// All locality routes require authentication.
+// All authenticated users can view localities.
+// Only Admin and Super Admin can modify locality records.
+router.use(verifyToken);
+
+router.use((req, res, next) => {
+    if (req.method === "GET") {
+        return next();
+    }
+
+    return authorizeRoles("admin", "super_admin")(req, res, next);
+});
 
 // ========================================
 // CREATE LOCALITY

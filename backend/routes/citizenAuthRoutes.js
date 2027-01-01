@@ -8,7 +8,9 @@ const router = express.Router();
 const User = require("../models/User");
 const PendingRegistration = require("../models/PendingRegistration");
 const OTPChallenge = require("../models/OTPChallenge");
+
 const { hashPassword } = require("../utils/passwordUtils");
+const { sendEmailOTP } = require("../services/emailService");
 
 const {
     createRegistrationOTPChallenges,
@@ -98,6 +100,7 @@ router.post("/register", async (req, res) => {
                 message: "Locality cannot exceed 100 characters."
             });
         }
+
         // Validate full name
         if (!/^[\p{L}\s.'-]+$/u.test(normalizedName)) {
             return res.status(400).json({
@@ -120,6 +123,7 @@ router.post("/register", async (req, res) => {
                 message: "Please enter a valid locality."
             });
         }
+
         // Validate email
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
             return res.status(400).json({
@@ -143,7 +147,8 @@ router.post("/register", async (req, res) => {
         if (!passwordRegex.test(password)) {
             return res.status(400).json({
                 success: false,
-                message: "Password must contain at least 8 characters, including uppercase, lowercase, number and special character."
+                message:
+                    "Password must contain at least 8 characters, including uppercase, lowercase, number and special character."
             });
         }
 
@@ -162,7 +167,8 @@ router.post("/register", async (req, res) => {
                 message: "Password cannot exceed 128 characters."
             });
         }
-        // Reject passwords with leading or trailing spaces
+
+        // Reject leading or trailing spaces
         if (password !== password.trim()) {
             return res.status(400).json({
                 success: false,
@@ -189,7 +195,8 @@ router.post("/register", async (req, res) => {
         if (existingUser) {
             return res.status(409).json({
                 success: false,
-                message: "An account with this email or mobile number already exists."
+                message:
+                    "An account with this email or mobile number already exists."
             });
         }
 
@@ -212,7 +219,8 @@ router.post("/register", async (req, res) => {
             ) {
                 return res.status(409).json({
                     success: false,
-                    message: "A registration using this email or mobile number is already in progress."
+                    message:
+                        "A registration using this email or mobile number is already in progress."
                 });
             }
 
@@ -246,12 +254,15 @@ router.post("/register", async (req, res) => {
         const initialOTPSentAt = new Date();
 
         try {
+            // Store only hashed OTPs in MongoDB
             await OTPChallenge.create([
                 {
                     pendingRegistration: pendingRegistration._id,
                     channel: "email",
                     otpHash: otpData.challenges.email.otpHash,
-                    expiresAt: new Date(otpData.challenges.email.expiresAt),
+                    expiresAt: new Date(
+                        otpData.challenges.email.expiresAt
+                    ),
                     cleanupAt: pendingRegistration.expiresAt,
                     lastSentAt: initialOTPSentAt
                 },
@@ -259,12 +270,23 @@ router.post("/register", async (req, res) => {
                     pendingRegistration: pendingRegistration._id,
                     channel: "sms",
                     otpHash: otpData.challenges.sms.otpHash,
-                    expiresAt: new Date(otpData.challenges.sms.expiresAt),
+                    expiresAt: new Date(
+                        otpData.challenges.sms.expiresAt
+                    ),
                     cleanupAt: pendingRegistration.expiresAt,
                     lastSentAt: initialOTPSentAt
                 }
             ]);
+
+            // ACTUALLY SEND EMAIL OTP
+            await sendEmailOTP(
+                normalizedEmail,
+                otpData.delivery.emailOTP
+            );
+
         } catch (error) {
+            // Clean up registration if challenge creation
+            // or email delivery fails
             await OTPChallenge.deleteMany({
                 pendingRegistration: pendingRegistration._id
             });
@@ -278,7 +300,8 @@ router.post("/register", async (req, res) => {
 
         return res.status(201).json({
             success: true,
-            message: "Registration saved. Email and SMS OTP challenges created.",
+            message:
+                "Registration saved and email OTP sent successfully. SMS OTP challenge created.",
             data: {
                 registrationId: pendingRegistration._id,
                 email: normalizedEmail,
@@ -293,17 +316,18 @@ router.post("/register", async (req, res) => {
     } catch (error) {
         console.error("Registration error:", error.message);
 
-        // Handle MongoDB duplicate-key errors
         if (error.code === 11000) {
             return res.status(409).json({
                 success: false,
-                message: "An account or registration with this email or mobile number already exists."
+                message:
+                    "An account or registration with this email or mobile number already exists."
             });
         }
 
         return res.status(500).json({
             success: false,
-            message: "An internal server error occurred."
+            message:
+                "Registration could not be completed. Please try again."
         });
     }
 });
@@ -324,7 +348,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Valid registration ID and six-digit OTP are required."
+                message:
+                    "Valid registration ID and six-digit OTP are required."
             });
         }
 
@@ -339,26 +364,28 @@ const verifyRegistrationOTP = async (req, res, channel) => {
         if (!pendingRegistration) {
             return res.status(404).json({
                 success: false,
-                message: "Registration not found or expired. Please register again."
+                message:
+                    "Registration not found or expired. Please register again."
             });
         }
 
-        // Registration must still be valid
         if (pendingRegistration.expiresAt <= new Date()) {
             return res.status(410).json({
                 success: false,
-                message: "Registration has expired. Please register again."
+                message:
+                    "Registration has expired. Please register again."
             });
         }
 
         if (pendingRegistration.isFinalizing) {
             return res.status(409).json({
                 success: false,
-                message: "Registration completion is already in progress."
+                message:
+                    "Registration completion is already in progress."
             });
         }
 
-                // Atomically reserve one OTP verification attempt
+        // Atomically reserve one OTP verification attempt
         const challenge = await OTPChallenge.findOneAndUpdate(
             {
                 pendingRegistration: registrationId,
@@ -375,7 +402,6 @@ const verifyRegistrationOTP = async (req, res, channel) => {
             }
         );
 
-        // If no challenge was updated, identify the reason
         if (!challenge) {
             const existingChallenge = await OTPChallenge.findOne({
                 pendingRegistration: registrationId,
@@ -385,7 +411,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
             if (!existingChallenge) {
                 return res.status(404).json({
                     success: false,
-                    message: "OTP challenge not found. Please request a new OTP."
+                    message:
+                        "OTP challenge not found. Please request a new OTP."
                 });
             }
 
@@ -399,7 +426,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
             if (existingChallenge.expiresAt <= new Date()) {
                 return res.status(400).json({
                     success: false,
-                    message: "OTP has expired. Please request a new OTP."
+                    message:
+                        "OTP has expired. Please request a new OTP."
                 });
             }
 
@@ -412,12 +440,12 @@ const verifyRegistrationOTP = async (req, res, channel) => {
 
             return res.status(409).json({
                 success: false,
-                message: "OTP challenge changed. Please try again."
+                message:
+                    "OTP challenge changed. Please try again."
             });
         }
 
-        // The database has already counted this attempt.
-        // Pass the previous count to the service for verification.
+        // Verify OTP using the previous attempt count
         const result = verifyOTPChallenge(otp, {
             otpHash: challenge.otpHash,
             expiresAt: challenge.expiresAt,
@@ -425,7 +453,6 @@ const verifyRegistrationOTP = async (req, res, channel) => {
             attempts: challenge.attempts - 1
         });
 
-        // Invalid OTP: attempt remains counted in the database
         if (!result.success) {
             return res.status(400).json({
                 success: false,
@@ -437,7 +464,7 @@ const verifyRegistrationOTP = async (req, res, channel) => {
             });
         }
 
-        // Valid OTP: atomically mark the challenge as used
+        // Atomically mark challenge as used
         const consumedChallenge = await OTPChallenge.findOneAndUpdate(
             {
                 _id: challenge._id,
@@ -455,7 +482,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
         if (!consumedChallenge) {
             return res.status(409).json({
                 success: false,
-                message: "OTP challenge has already been used or changed. Please try again."
+                message:
+                    "OTP challenge has already been used or changed. Please try again."
             });
         }
 
@@ -475,7 +503,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
         if (!emailVerified || !smsVerified) {
             return res.status(200).json({
                 success: true,
-                message: `${channel === "email" ? "Email" : "SMS"} OTP verified successfully.`,
+                message:
+                    `${channel === "email" ? "Email" : "SMS"} OTP verified successfully.`,
                 data: {
                     emailVerified,
                     mobileVerified: smsVerified,
@@ -503,7 +532,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
         if (!claimedRegistration) {
             return res.status(409).json({
                 success: false,
-                message: "Registration completion is already being processed or has expired."
+                message:
+                    "Registration completion is already being processed or has expired."
             });
         }
 
@@ -516,7 +546,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
                 password: claimedRegistration.password,
                 address: claimedRegistration.address,
                 locality: claimedRegistration.locality,
-                preferredLanguage: claimedRegistration.preferredLanguage,
+                preferredLanguage:
+                    claimedRegistration.preferredLanguage,
                 role: "citizen",
                 isEmailVerified: true,
                 isMobileVerified: true
@@ -545,7 +576,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
 
             return res.status(201).json({
                 success: true,
-                message: "Citizen registration completed successfully.",
+                message:
+                    "Citizen registration completed successfully.",
                 data: {
                     user: {
                         id: newUser._id,
@@ -553,7 +585,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
                         email: newUser.email,
                         mobile: newUser.mobile,
                         role: newUser.role,
-                        preferredLanguage: newUser.preferredLanguage,
+                        preferredLanguage:
+                            newUser.preferredLanguage,
                         isEmailVerified: newUser.isEmailVerified,
                         isMobileVerified: newUser.isMobileVerified
                     },
@@ -576,7 +609,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
             if (error.code === 11000) {
                 return res.status(409).json({
                     success: false,
-                    message: "An account with this email or mobile number already exists."
+                    message:
+                        "An account with this email or mobile number already exists."
                 });
             }
 
@@ -591,7 +625,8 @@ const verifyRegistrationOTP = async (req, res, channel) => {
 
         return res.status(500).json({
             success: false,
-            message: "An internal server error occurred."
+            message:
+                "An internal server error occurred."
         });
     }
 };
@@ -631,22 +666,24 @@ const resendRegistrationOTP = async (req, res, channel) => {
         if (!pendingRegistration) {
             return res.status(404).json({
                 success: false,
-                message: "Registration not found or expired."
+                message:
+                    "Registration not found or expired."
             });
         }
 
-        // Do not resend after registration expiry
         if (pendingRegistration.expiresAt <= new Date()) {
             return res.status(410).json({
                 success: false,
-                message: "Registration has expired. Please register again."
+                message:
+                    "Registration has expired. Please register again."
             });
         }
 
         if (pendingRegistration.isFinalizing) {
             return res.status(409).json({
                 success: false,
-                message: "Registration completion is already in progress."
+                message:
+                    "Registration completion is already in progress."
             });
         }
 
@@ -658,14 +695,16 @@ const resendRegistrationOTP = async (req, res, channel) => {
         if (!challenge) {
             return res.status(404).json({
                 success: false,
-                message: "OTP challenge not found. Please register again."
+                message:
+                    "OTP challenge not found. Please register again."
             });
         }
 
         if (challenge.isUsed) {
             return res.status(400).json({
                 success: false,
-                message: "This channel has already been verified."
+                message:
+                    "This channel has already been verified."
             });
         }
 
@@ -676,11 +715,14 @@ const resendRegistrationOTP = async (req, res, channel) => {
 
         if (!canResendOTP(lastSentAt)) {
             const elapsed = Date.now() - lastSentAt;
-            const waitSeconds = Math.ceil((60000 - elapsed) / 1000);
+            const waitSeconds = Math.ceil(
+                (60000 - elapsed) / 1000
+            );
 
             return res.status(429).json({
                 success: false,
-                message: "Please wait before requesting another OTP.",
+                message:
+                    "Please wait before requesting another OTP.",
                 waitSeconds
             });
         }
@@ -688,6 +730,17 @@ const resendRegistrationOTP = async (req, res, channel) => {
         // Generate a new OTP
         const newOTP = createOTPChallenge();
 
+        // Preserve previous challenge in case email delivery fails
+        const previousChallenge = {
+            otpHash: challenge.otpHash,
+            expiresAt: challenge.expiresAt,
+            attempts: challenge.attempts,
+            isUsed: challenge.isUsed,
+            lastSentAt: challenge.lastSentAt,
+            cleanupAt: challenge.cleanupAt
+        };
+
+        // Update challenge with new hashed OTP
         challenge.otpHash = newOTP.challenge.otpHash;
         challenge.expiresAt = new Date(
             newOTP.challenge.expiresAt
@@ -695,15 +748,36 @@ const resendRegistrationOTP = async (req, res, channel) => {
         challenge.attempts = 0;
         challenge.isUsed = false;
         challenge.lastSentAt = new Date();
-
-        // Keep original cleanup time
         challenge.cleanupAt = pendingRegistration.expiresAt;
 
         await challenge.save();
 
+        // Send email only for the email channel
+        if (channel === "email") {
+            try {
+                await sendEmailOTP(
+                    pendingRegistration.email,
+                    newOTP.deliveryOTP
+                );
+            } catch (emailError) {
+                // Restore previous challenge if delivery fails
+                challenge.otpHash = previousChallenge.otpHash;
+                challenge.expiresAt = previousChallenge.expiresAt;
+                challenge.attempts = previousChallenge.attempts;
+                challenge.isUsed = previousChallenge.isUsed;
+                challenge.lastSentAt = previousChallenge.lastSentAt;
+                challenge.cleanupAt = previousChallenge.cleanupAt;
+
+                await challenge.save();
+
+                throw emailError;
+            }
+        }
+
         return res.status(200).json({
             success: true,
-            message: `${channel === "email" ? "Email" : "SMS"} OTP challenge renewed.`,
+            message:
+                `${channel === "email" ? "Email OTP sent successfully." : "SMS OTP challenge renewed."}`,
             data: {
                 expiresIn: "5 minutes",
                 ...(isDevelopmentOTPEnabled && {
@@ -720,7 +794,10 @@ const resendRegistrationOTP = async (req, res, channel) => {
 
         return res.status(500).json({
             success: false,
-            message: "An internal server error occurred."
+            message:
+                channel === "email"
+                    ? "Unable to send email OTP. Please try again."
+                    : "Unable to resend SMS OTP. Please try again."
         });
     }
 };
