@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
-import ComplaintForm from "../../components/citizen/ComplaintForm";
+import ComplaintForm from "./ComplaintForm";
 import "./CitizenDashboard.css";
 
 const SAMPLE_USER = {
