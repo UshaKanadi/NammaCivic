@@ -607,8 +607,8 @@ function LandingPage() {
 
 function App() {
   return (
-    <BrowserRouter>
-
+    <BrowserRouter basename="/NammaCivic">
+      
       <Routes>
 
         {/* LANDING PAGE */}
